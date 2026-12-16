@@ -1,0 +1,10 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Id": "org.weaveos.solar",
+        "Name": "WeaveOS Solar",
+        "Description": "Follow the current WeaveOS wallpaper",
+        "Version": "1.0",
+        "Authors": [{"Name": "WeaveOS"}]
+    }
+}

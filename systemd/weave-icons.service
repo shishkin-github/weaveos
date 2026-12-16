@@ -1,0 +1,5 @@
+[Unit]
+Description=Build WeaveOS application icons
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/weave-icons

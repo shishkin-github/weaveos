@@ -64,8 +64,7 @@ var layout = {
                 {
                     "config": {
                         "/General": {
-                            "expanding": "false",
-                            "length": "400"
+                            "length": "320"
                         }
                     },
                     "plugin": "org.kde.plasma.panelspacer"
@@ -169,7 +168,6 @@ var layout = {
                             "DialogWidth": "810"
                         },
                         "/General": {
-                            "launchers": "applications:com.brave.Browser.desktop,applications:org.telegram.desktop.desktop,applications:t3-code-nightly.desktop,applications:chatgpt.desktop,applications:dev.zed.Zed.desktop,applications:tabby.desktop",
                             "showOnlyCurrentScreen": "true"
                         }
                     },
@@ -220,4 +218,35 @@ var layout = {
     "serializationFormatVersion": "1"
 };
 layout.panels[1].applets[3].config["/General"].url = "file://" + userDataPath("downloads");
+var apps = [
+    ["com.brave.Browser", "brave-browser", "firefox", "org.kde.falkon"],
+    ["org.telegram.desktop", "org.kde.okular"],
+    ["chatgpt", "org.kde.gwenview"],
+    ["t3-code-nightly", "org.kde.dolphin"],
+    ["nexus-desktop-dev", "systemsettings"],
+    ["tabby", "org.kde.konsole"],
+    ["dev.zed.Zed", "org.kde.kwrite"]
+];
+var launchers = [];
+apps.forEach(function (choices) {
+    for (var i = 0; i < choices.length; i++) {
+        var id = choices[i] + ".desktop";
+        if (applicationExists(id)) {
+            launchers.push("applications:" + id);
+            break;
+        }
+    }
+});
+layout.panels[1].applets[2].config["/General"].launchers = launchers.join(",");
 plasma.loadSerializedLayout(layout);
+panels().forEach(function (panel) {
+    if (panel.location === "bottom") {
+        panel.floating = true;
+        panel.lengthMode = "custom";
+        panel.minimumLength = Math.min(461, screenGeometry(panel.screen).width);
+        panel.maximumLength = screenGeometry(panel.screen).width;
+        panel.height = 60;
+    } else if (panel.location === "top") {
+        panel.height = 34;
+    }
+});

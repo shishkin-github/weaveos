@@ -1,0 +1,30 @@
+# KDE workspace grid, 2 × 2. Keep normal one-finger scrolling.
+[workspace_swipe]
+enabled = false
+
+[pinch]
+enabled = false
+
+[[gesture]]
+kind = "swipe"
+fingers = 2
+direction = "left"
+action = { type = "key", combo = "super+ctrl+right" }
+
+[[gesture]]
+kind = "swipe"
+fingers = 2
+direction = "right"
+action = { type = "key", combo = "super+ctrl+left" }
+
+[[gesture]]
+kind = "swipe"
+fingers = 2
+direction = "up"
+action = { type = "key", combo = "super+ctrl+down" }
+
+[[gesture]]
+kind = "swipe"
+fingers = 2
+direction = "down"
+action = { type = "key", combo = "super+ctrl+up" }
