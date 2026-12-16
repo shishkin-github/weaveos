@@ -1,0 +1,45 @@
+#!/bin/bash
+# Never connect to the host user manager. Exercise real unit enablement offline
+# and run Plasma Shell and the wallpaper service directly on the private bus.
+set -eu
+[[ "$1" == --user && "$XDG_RUNTIME_DIR" == "$HOME/run" ]]
+shift
+cmd=$1
+shift
+offline() {
+    SYSTEMD_OFFLINE=1 /usr/bin/systemctl --user --root=/ --no-reload "$@"
+}
+case "$cmd" in
+    is-active)
+        if [[ -f "$HOME/$1.pid" ]] && kill -0 "$(cat "$HOME/$1.pid")" 2>/dev/null; then
+            echo active
+        else
+            echo inactive
+            exit 3
+        fi ;;
+    start)
+        [[ "$1" == plasma-plasmashell.service ]]
+        plasmashell --no-respawn >> "$HOME/plasma.log" 2>&1 &
+        echo $! > "$HOME/$1.pid"
+        for i in {1..100}; do
+            if qdbus-qt6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then exit 0; fi
+            sleep .1
+        done
+        exit 1 ;;
+    stop)
+        pid=$(cat "$HOME/$1.pid")
+        kill "$pid"
+        for i in {1..100}; do
+            if ! kill -0 "$pid" 2>/dev/null; then exit 0; fi
+            sleep .1
+        done
+        exit 1 ;;
+    daemon-reload) true ;;
+    enable)
+        [[ "$1" == --now ]] && shift
+        offline enable "$@"
+        /usr/bin/python3 "$HOME/.local/bin/solar_wallpaper.py" >> "$HOME/solar.log" 2>&1 &
+        echo $! > "$HOME/timewall.service.pid" ;;
+    disable|is-enabled) offline "$cmd" "$@" ;;
+    *) exit 7 ;;
+esac

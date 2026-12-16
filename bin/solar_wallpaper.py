@@ -96,4 +96,6 @@ if __name__ == "__main__":
             publish(image)
             print(f"Desert Sands: {image.name}", flush=True)
             previous = current
+        if sys.argv[1:] == ["--once"]:
+            break
         time.sleep(60)

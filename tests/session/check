@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ "$XDG_RUNTIME_DIR" == "$HOME/run" && "$(command -v systemctl)" == "$PWD/tests/session/systemctl" ]]
+export WAYLAND_DISPLAY=weave-session
+dbus-update-activation-environment WAYLAND_DISPLAY
+/usr/libexec/kactivitymanagerd &
+sleep 1
+systemctl --user start plasma-plasmashell.service
+sleep 4
+
+layout() {
+    qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript \
+        'panels().forEach(p=>print([p.location,p.height,p.floating,p.lengthMode].join(",")))'
+    qdbus-qt6 org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager.count
+}
+baseline=$(layout)
+sample="$HOME/.local/share/applications/sample.desktop"
+mkdir -p "$(dirname "$sample")"
+printf '[Daemon]\nLockGrace=41\n' > "$HOME/.config/kscreenlockerrc"
+printf '[Desktop Entry]\nType=Application\nName=Sample\nExec=/bin/true\nIcon=/usr/share/icons/breeze/apps/48/accessories-calculator.svg\n' > "$sample"
+cp "$sample" "$HOME/orig"
+manifest="$HOME/.local/state/weaveos/before/state.json"
+python3 install.py
+sleep 3
+[[ "$(layout)" == *"top,34,false,fillbottom,60,true,custom"*4 ]]
+grep -q '^WallpaperPlugin=org.weaveos.solar' "$HOME/.config/kscreenlockerrc"
+grep -q '^Icon=weave-' "$sample"
+test -e "$HOME/.local/share/timewall/current/"*.png
+test -e "$HOME/.config/systemd/user/default.target.wants/weave-icons.path"
+cp "$manifest" "$HOME/check"
+python3 install.py
+cmp "$manifest" "$HOME/check"
+python3 "$HOME/.local/state/weaveos/rollback.py"
+sleep 3
+[[ "$(layout)" == "$baseline" ]]
+grep -q '^LockGrace=41' "$HOME/.config/kscreenlockerrc"
+cmp "$HOME/orig" "$sample"
+test ! -e "$HOME/.local/share/icons/WeaveOS-Light"
+test ! -e "$HOME/.config/systemd/user/default.target.wants/weave-icons.path"
+systemctl --user stop plasma-plasmashell.service
+touch "$HOME/passed"

@@ -1,94 +1,208 @@
 #!/usr/bin/python3
-"""Build a local Plasma application icon theme from installed desktop entries."""
+"""Normalize application icons from the current XDG desktop entries."""
+import hashlib
+import io
+import json
 import math
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 
 os.environ["GSETTINGS_BACKEND"] = "memory"
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 import cairo
 
-data = Path(GLib.get_user_data_dir())
-themes = data / "icons"
-size = 256
+DATA = Path(GLib.get_user_data_dir())
+APPS = DATA / "applications"
+STATE = Path(GLib.get_user_state_dir()) / "weaveos/launchers.json"
+SIZE = 256
+VISIBLE = 224
 
 
-def render(pixbuf, rounded):
-    # Ignore faint drop shadows when measuring the visible bounds.
+def render(pixbuf):
     width, height = pixbuf.get_width(), pixbuf.get_height()
     left = top = 0
     right, bottom = width, height
+    solid = True
     if pixbuf.get_has_alpha():
-        stride = pixbuf.get_rowstride()
-        mask = pixbuf.get_pixels()[3::4].translate(bytes(0 if i < 48 else 1 for i in range(256)))
-        rows = [mask[y*stride//4:y*stride//4+width] for y in range(height)]
+        stride = pixbuf.get_rowstride() // 4
+        alpha = pixbuf.get_pixels()[3::4]
+        mask = alpha.translate(bytes(int(i >= 48) for i in range(256)))
+        rows = [mask[y*stride:y*stride+width] for y in range(height)]
         spans = [(y, row.find(1), row.rfind(1)) for y, row in enumerate(rows) if 1 in row]
         if not spans:
             return None
         top, bottom = spans[0][0], spans[-1][0]+1
         left = min(x for _, x, _ in spans)
         right = max(x for _, _, x in spans)+1
-    scale = size * .875 / max(right-left, bottom-top)
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+        solid = all(alpha[y*stride+x] >= 220 for x in (left, right-1)
+                    for y in (top, bottom-1))
+
+    w, h = right-left, bottom-top
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, SIZE, SIZE)
     ctx = cairo.Context(surface)
-    ctx.translate(size/2, size/2)
+    ctx.translate(SIZE/2, SIZE/2)
+    scale = VISIBLE / max(w, h)
     ctx.scale(scale, scale)
-    ctx.translate(-(left+right)/2, -(top+bottom)/2)
-    if rounded:
-        r = min(width, height)*.22
-        for i, (x, y) in enumerate([(width-r,r),(width-r,height-r),(r,height-r),(r,r)]):
+    ctx.translate(-w/2, -h/2)
+    if solid and min(w, h) >= max(w, h)*.95:
+        r = min(w, h)*.22
+        for i, (x, y) in enumerate([(w-r,r),(w-r,h-r),(r,h-r),(r,r)]):
             ctx.arc(x, y, r, (i-1)*math.pi/2, i*math.pi/2)
-        ctx.clip()
-    Gdk.cairo_set_source_pixbuf(ctx, pixbuf, 0, 0)
+    else:
+        ctx.rectangle(0, 0, w, h)
+    ctx.clip()
+    Gdk.cairo_set_source_pixbuf(ctx, pixbuf, -left, -top)
     ctx.paint()
-    return surface
+    stream = io.BytesIO()
+    surface.write_to_png(stream)
+    return stream.getvalue()
 
 
-def build(base, name):
-    theme = Gtk.IconTheme.new()
-    theme.set_custom_theme(base)
-    root = themes / name
-    apps = root / "apps"
-    apps.mkdir(parents=True, exist_ok=True)
-    (root/"index.theme").write_text(f"""[Icon Theme]
+def write(path, content):
+    if path.is_file() and path.read_bytes() == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(content)
+        if path.is_file():
+            os.fchmod(tmp.fileno(), path.stat().st_mode & 0o777)
+    os.replace(tmp.name, path)
+    return True
+
+
+def set_icon(content, expected, replacement):
+    lines = content.splitlines(keepends=True)
+    main = False
+    for i, line in enumerate(lines):
+        if line.startswith(b"["):
+            main = line.strip() == b"[Desktop Entry]"
+        if main and line.startswith(b"Icon=") and line[5:].rstrip() == expected:
+            lines[i] = b"Icon=" + replacement + line[len(line.rstrip()):]
+            return b"".join(lines)
+    return content
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def release(path, record):
+    if not path.is_file():
+        return False
+    content = path.read_bytes()
+    if record["system"] and digest(content) == record["hash"]:
+        path.unlink()
+        return True
+    return write(path, set_icon(content, record["key"].encode(), record["original"].encode()))
+
+
+def build(restore=False):
+    records = json.loads(STATE.read_text()) if STATE.exists() else {}
+    changed = False
+    # Refresh a system override from its package, never replace a user edit.
+    for name, rec in list(records.items()):
+        local = APPS / name
+        source = Path(rec["system"]) if rec["system"] else local
+        if restore or not local.is_file() or not source.is_file() or (
+                rec["system"] and digest(local.read_bytes()) != rec["hash"]):
+            changed |= release(local, rec)
+            del records[name]
+    if restore:
+        STATE.unlink(missing_ok=True)
+        return True
+
+    themes = {}
+    for base, name in (("breeze", "WeaveOS-Light"), ("breeze-dark", "WeaveOS-Dark")):
+        theme = Gtk.IconTheme.new()
+        theme.set_custom_theme(base)
+        root = DATA / "icons" / name
+        themes[root] = theme
+        changed |= write(root/"index.theme", f"""[Icon Theme]
 Name={name}
 Inherits={base},hicolor
 Directories=apps
 
 [apps]
-Size=256
+Size={SIZE}
 Type=Scalable
 MinSize=16
 MaxSize=512
 Context=Applications
-""")
+""".encode())
+
     done = set()
     for app in Gio.AppInfo.get_all():
-        if not app.should_show() or not hasattr(app, "get_string"):
+        if not app.should_show() or not hasattr(app, "get_filename"):
             continue
-        key = app.get_string("Icon")
-        if not key or "/" in key or key in done or key.endswith("-symbolic"):
+        name = app.get_id()
+        if not name or Path(name).name != name:
             continue
+        local = APPS / name
+        rec = records.get(name)
+        source = Path(rec["system"]) if rec and rec["system"] else Path(app.get_filename())
+        if not source.is_file():
+            continue
+        content = source.read_bytes()
+        if rec and not rec["system"]:
+            content = set_icon(content, rec["key"].encode(), rec["original"].encode())
+        entry = GLib.KeyFile.new()
         try:
-            pixbuf = theme.load_icon(key, size, Gtk.IconLookupFlags.FORCE_SIZE)
-            icon = render(pixbuf, key == "nexus-desktop-dev")
-            if icon:
-                with tempfile.NamedTemporaryFile(dir=apps, delete=False) as tmp:
-                    icon.write_to_png(tmp)
-                os.replace(tmp.name, apps / (key+".png"))
-                done.add(key)
+            entry.load_from_bytes(GLib.Bytes.new(content), GLib.KeyFileFlags.NONE)
+            icon = entry.get_string("Desktop Entry", "Icon")
+            original = entry.get_value("Desktop Entry", "Icon")
         except GLib.Error:
             continue
-    for old in apps.glob("*.png"):
-        if old.stem not in done:
-            old.unlink()
-    print(name, len(done))
+        absolute = os.path.isabs(icon)
+        key = "weave-" + digest(name.encode())[:24] if absolute else icon
+        if rec and not absolute:
+            changed |= release(local, rec)
+            del records[name]
+        if not key or "/" in key or key in done:
+            continue
+        try:
+            if absolute:
+                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon, SIZE, SIZE, True)
+                images = dict.fromkeys(themes, render(pix))
+            else:
+                images = {root: render(t.load_icon(key, SIZE, Gtk.IconLookupFlags.FORCE_SIZE))
+                          for root, t in themes.items()}
+        except GLib.Error:
+            continue
+        if not all(images.values()):
+            continue
+        for root, image in images.items():
+            changed |= write(root/"apps"/(key+".png"), image)
+        done.add(key)
+        if absolute:
+            if source != local and local.exists() and not rec:
+                continue
+            updated = set_icon(content, original.encode(), key.encode())
+            if updated == content:
+                continue
+            records[name] = dict(system=str(source) if source != local else "",
+                                 key=key, original=original, hash=digest(updated))
+            write(STATE, json.dumps(records, sort_keys=True).encode())
+            changed |= write(local, updated)
+    write(STATE, json.dumps(records, sort_keys=True).encode())
+    for root in themes:
+        for old in (root/"apps").glob("*.png"):
+            if old.stem not in done:
+                old.unlink()
+                changed = True
+        if changed:
+            (root/"index.theme").touch()
+    print(f"WeaveOS: {len(done)} icons per theme, {len(records)} direct paths")
+    return changed
 
 
 if __name__ == "__main__":
-    build("breeze", "WeaveOS-Light")
-    build("breeze-dark", "WeaveOS-Dark")
+    if build("--restore" in sys.argv):
+        subprocess.run(["kbuildsycoca6", "--noincremental"], check=True)
+        subprocess.run(["busctl", "--user", "emit", "/KGlobalSettings",
+                        "org.kde.KGlobalSettings", "notifyChange", "ii", "4", "0"], check=False)

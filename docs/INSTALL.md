@@ -1,12 +1,30 @@
 # Установка WeaveOS
 
-Проверено на Fedora 45 с KDE Plasma 6.8.4 и Wayland. Нужны Breeze, интеграция GTK с KDE, Python 3, tzdata, PyGObject, Pycairo, GTK 3, Qt 6 и пользовательский systemd. На Fedora дополнительные пакеты можно установить так.
+## Быстрый старт
+
+Откройте терминал в обычном пользовательском сеансе Fedora KDE Plasma 6. Используются стандартные каталоги XDG и пользовательский systemd. На время применения раскладки закройте редактор панелей.
 
 ```bash
-sudo dnf install python3-gobject python3-cairo gtk3 qt6-qttools tzdata
+curl -fsSL https://raw.githubusercontent.com/shishkin-github/weaveos/main/install.sh | bash
 ```
 
-Команды ниже выполняются в сеансе Plasma из корня репозитория. Они рассчитаны на стандартные каталоги пользователя. Перед обновлением сохраните одноимённые темы, скрипты, службы и файлы `~/.config/{kdeglobals,kscreenlockerrc,kwinrc,plasmashellrc,plasma-org.kde.plasma.desktop-appletsrc}`.
+[Загрузчик](../install.sh) распаковывает текущую ветку main во временный каталог. Если отсутствуют привязки GTK, Cairo или qdbus-qt6, он предложит установить необходимые пакеты через DNF. Сам [установщик](../install.py) запускается без прав администратора. Из локальной копии с установленными зависимостями его можно запустить командой `/usr/bin/python3 install.py`.
+
+**При первой установке заменяются панели и виджеты.** Если рабочий стол один, WeaveOS добавит ещё три. Существующая сетка из нескольких столов останется прежней. Для обновления используйте ту же команду. Первая резервная копия и текущая раскладка сохранятся.
+
+## Откат
+
+```bash
+/usr/bin/python3 ~/.local/state/weaveos/rollback.py
+```
+
+Команда работает без сети и исходного репозитория. При ошибке применения установщик сам запускает восстановление. Если процесс был прерван извне, запустите откат вручную.
+
+Снимок в `~/.local/state/weaveos/before` содержит затронутые конфигурационные файлы Plasma, KWin, экрана блокировки и GTK, прежние версии заменяемых ресурсов, скриптов и служб. В `state.json` записаны пути, состояние автозапуска, настройки GTK и идентификаторы добавленных рабочих столов.
+
+Откат останавливает службы WeaveOS, возвращает исходные ярлыки и файлы, затем перезапускает Plasma Shell. **Конфигурационные файлы восстанавливаются целиком**, включая сделанные после установки изменения панелей, сочетаний и параметров окон в этих файлах. Открытым приложениям иногда нужен повторный вход в сеанс. Снимок остаётся в каталоге `restored-…` для ручной сверки. Следующая установка создаёт новый снимок.
+
+Пакеты DNF и отдельно установленный драйвер MouseTouch сохраняются. Если WeaveOS была настроена вручную, первая копия отражает именно эту конфигурацию.
 
 ## Местоположение
 
@@ -18,37 +36,13 @@ sudo dnf install python3-gobject python3-cairo gtk3 qt6-qttools tzdata
 python3 bin/solar_wallpaper.py --check-location
 ```
 
-## Темы, значки и обои
+## Значки приложений
 
-```bash
-mkdir -p ~/.local/share/plasma/{look-and-feel,desktoptheme,wallpapers} ~/.local/share/icons
-cp -R plasma/look-and-feel/WeaveOS* ~/.local/share/plasma/look-and-feel/
-cp -R plasma/desktoptheme/Edna* ~/.local/share/plasma/desktoptheme/
-cp -R plasma/wallpapers/{a2n.blur,org.weaveos.solar} ~/.local/share/plasma/wallpapers/
-cp -R icons/Moga-* ~/.local/share/icons/
-mkdir -p ~/.local/share/timewall ~/.local/bin ~/.config/systemd/user
-cp -R wallpapers/desert-sands ~/.local/share/timewall/
-install -m 755 bin/{set-active-blur-wallpaper,solar_wallpaper.py,weave-icons} ~/.local/bin/
-install -m 644 systemd/{timewall.service,weave-icons.service,weave-icons.path} ~/.config/systemd/user/
-~/.local/bin/weave-icons
-systemctl --user daemon-reload
-systemctl --user enable --now weave-icons.path timewall.service
-bin/configure-plasma
-```
+Генератор обрабатывает доступные приложения из меню XDG, включая экспортированные ярлыки Flatpak. Прозрачные поля не влияют на масштаб. Длинная сторона рисунка составляет 224 из 256 пикселей с поправкой на сглаживание. Кэш двух палитр находится в `~/.local/share/icons/WeaveOS-{Light,Dark}`.
 
-При обновлении проверьте `systemctl --user cat timewall.service`. Старые переопределения команды запуска могут иметь приоритет. После обновления уже работающей службы выполните `systemctl --user restart timewall.service`. Старт отложен на 15 секунд, чтобы дождаться оболочки Plasma.
+Если ярлык указывает абсолютный путь к изображению, WeaveOS меняет поле Icon в пользовательском ярлыке. Для системного ярлыка создаётся локальная копия с тем же идентификатором. Журнал `~/.local/state/weaveos/launchers.json` позволяет обратить замену. Исходные файлы приложений в системных каталогах остаются на месте.
 
-Вид обоев на рабочем столе задаёт Active Blur, для снимков выбран радиус 20. На экране блокировки используется WeaveOS Solar. Время блокировки и запрос пароля остаются без изменений.
-
-Значки создаются локально в `~/.local/share/icons/WeaveOS-Light` и `WeaveOS-Dark`. При установке приложений генератор запускается снова. Для ручной пересборки выполните `systemctl --user start weave-icons.service`. Прямые пути в поле `Icon=`, встроенные значки окон и собственные значки трея могут обходить тему. Для таких ярлыков поместите исходник в каталог приложений темы hicolor и укажите в поле Icon его имя без расширения. Для Nexus Desktop используется имя `nexus-desktop-dev`.
-
-## Панели и рабочие столы
-
-Скрипт сохраняет существующие панели. Если рабочий стол один, он добавляет ещё три и выставляет два ряда. Существующую сетку из нескольких столов можно настроить в разделе «Виртуальные рабочие столы».
-
-Чтобы получить док и верхнюю панель со снимков, выберите WeaveOS в глобальных темах и один раз примените раскладку рабочего стола. **Это заменит текущие панели и виджеты.** Затем повторно выполните `bin/configure-plasma`, чтобы вернуть автоматическую смену темы. При смене палитры раскладка не пересоздаётся.
-
-На снимках используются Inter 10, JetBrains Mono 10, курсор 32 и масштаб 125%. Названия приложений и их замены перечислены в раскладке. Для отображения меню приложения в верхней панели приложения должны поддерживать глобальное меню.
+Изменения каталогов приложений отслеживает `weave-icons.path`. Таймер проверяет замену ресурсов при входе и каждые 30 минут. Чтобы обновить кэш сразу, выполните `systemctl --user start weave-icons.service`. Для уже запущенных программ Plasma иногда использует значок окна. Приложения без читаемого исходного значка сохраняют штатное поведение.
 
 ## MouseTouch
 
@@ -62,15 +56,21 @@ systemctl --user restart mousetouch.service
 systemctl --user status mousetouch.service
 ```
 
-## Проверка и отключение
+## Проверка
 
 ```bash
-python3 -m unittest discover -s tests
-systemctl --user status timewall.service weave-icons.path
-journalctl --user -u timewall.service -n 10
+systemctl --user status timewall.service weave-icons.path weave-icons.timer
+journalctl --user -u weave-icons.service -n 10
 readlink ~/.local/share/timewall/current/*.png
 kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage
 kreadconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin
 ```
 
-Чтобы отключить синхронизацию, выберите обычные обои рабочего стола и экрана блокировки, отключите автоматическую смену глобальной темы и выполните `systemctl --user disable --now timewall.service weave-icons.path`. Если подключали MouseTouch, верните предыдущий профиль и перезапустите службу.
+Из корня репозитория можно проверить расчёты и запустить полный цикл в отдельном профиле.
+
+```bash
+/usr/bin/python3 -m unittest discover -s tests
+tests/clean-profile.sh
+```
+
+Проверено на Fedora 45 с Plasma 6.8.4. Тест использует установленные пакеты, временный домашний каталог, отдельные D-Bus и виртуальный KWin с программным рендерингом. Он сверяет панели, число рабочих столов, фон блокировки, обработку ярлыка, повторную установку и восстановление. Файлы автозапуска создаёт systemctl в автономном режиме. Процессы оболочки и обоев тест запускает напрямую. Работа пользовательского менеджера служб и установка RPM в этом тесте не проверяются.

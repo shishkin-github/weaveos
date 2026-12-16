@@ -1,0 +1,9 @@
+[Unit]
+Description=Recheck WeaveOS icons after login and in-place application updates
+
+[Timer]
+OnStartupSec=30s
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target
