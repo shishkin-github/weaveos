@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Set the two profiles before asking KDED to pick the current one.
+for variant in Dark Light; do
+    kwriteconfig6 --file kdeglobals --group KDE --key "Default${variant}LookAndFeel" --notify "WeaveOS | $variant"
+done
+kwriteconfig6 --file knighttimerc --group General --key Source --notify Location
+kwriteconfig6 --file knighttimerc --group Location --key Automatic --type bool --notify false
+kwriteconfig6 --file knighttimerc --group Location --key Latitude --notify 55.7558
+kwriteconfig6 --file knighttimerc --group Location --key Longitude --notify 37.6173
+kwriteconfig6 --file kdeglobals --group KDE --key AutomaticLookAndFeelOnIdle --type bool --notify false
+kwriteconfig6 --file kdeglobals --group KDE --key AutomaticLookAndFeel --type bool --notify true

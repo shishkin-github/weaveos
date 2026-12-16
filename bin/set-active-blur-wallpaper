@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+IMG="${1:?Usage: set-active-blur-wallpaper /path/to/image}"
+
+if [[ ! -f "$IMG" ]]; then
+    echo "File not found: $IMG" >&2
+    exit 2
+fi
+
+QDBUS="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
+
+if [[ -z "$QDBUS" ]]; then
+    echo "qdbus not found. Install: sudo dnf install qt6-qttools" >&2
+    exit 127
+fi
+
+# Wait until PlasmaShell DBus scripting interface is ready
+for i in {1..30}; do
+    if "$QDBUS" org.kde.plasmashell /PlasmaShell 2>/dev/null | grep -q "evaluateScript"; then
+        break
+    fi
+
+    if [[ "$i" -eq 30 ]]; then
+        echo "PlasmaShell evaluateScript is not available after waiting" >&2
+        exit 1
+    fi
+
+    sleep 1
+done
+
+URL="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve().as_uri())' "$IMG")"
+
+"$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+var desktopsArray = desktops();
+
+for (var i = 0; i < desktopsArray.length; i++) {
+    var d = desktopsArray[i];
+
+    if (d.wallpaperPlugin != 'a2n.blur') {
+        d.wallpaperPlugin = 'a2n.blur';
+    }
+
+    d.currentConfigGroup = ['Wallpaper', 'a2n.blur', 'General'];
+    d.writeConfig('Image', '$URL');
+}
+"

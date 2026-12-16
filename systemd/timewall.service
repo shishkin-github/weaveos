@@ -1,0 +1,14 @@
+[Unit]
+Description=WeaveOS solar wallpapers for Moscow
+After=graphical-session.target plasma-plasmashell.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sleep 15
+ExecStart=/usr/bin/python3 %h/.local/bin/moscow-wallpaper.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
