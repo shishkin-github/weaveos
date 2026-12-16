@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/weave.svg" alt="WeaveOS" width="180">
+<img src="docs/weave.svg" alt="WeaveOS" width="132">
 
 # WeaveOS
 

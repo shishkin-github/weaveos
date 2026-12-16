@@ -15,5 +15,6 @@ env -i HOME="$profile" USER="$USER" LANG=C.UTF-8 PATH="$PWD/tests/session:/usr/b
     KDE_SESSION_VERSION=6 QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 \
     timeout 120 dbus-run-session -- kwin_wayland --virtual --width 1366 --height 768 \
     --no-lockscreen --socket weave-session --exit-with-session "$PWD/tests/session/check"
+sleep 1  # Allow D-Bus services to finish writing their state.
 test -f "$profile/passed"
 echo 'Installation, update and rollback passed.'

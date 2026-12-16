@@ -20,16 +20,42 @@ mkdir -p "$(dirname "$sample")"
 printf '[Daemon]\nLockGrace=41\n' > "$HOME/.config/kscreenlockerrc"
 printf '[Desktop Entry]\nType=Application\nName=Sample\nExec=/bin/true\nIcon=/usr/share/icons/breeze/apps/48/accessories-calculator.svg\n' > "$sample"
 cp "$sample" "$HOME/orig"
+apps=(com.brave.Browser org.telegram.desktop chatgpt t3-code-nightly nexus-desktop-dev tabby dev.zed.Zed)
+expected=""
+for app in "${apps[@]}"; do
+    expected+="${expected:+,}applications:$app.desktop"
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/bin/true\nIcon=accessories-calculator\n' "$app" > "$(dirname "$sample")/$app.desktop"
+done
 manifest="$HOME/.local/state/weaveos/before/state.json"
 python3 install.py
 sleep 3
 [[ "$(layout)" == *"top,34,false,fillbottom,60,true,custom"*4 ]]
+check_panels() {
+    local report
+    report=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
+        panels().forEach(p=>{
+            print([p.location,p.height,p.floating,p.lengthMode,p.alignment,p.hiding].join(","));
+            print(p.widgets().map(w=>w.type).join(","));
+            p.widgets().forEach(w=>{
+                w.currentConfigGroup=["General"];
+                if(w.type==="org.kde.plasma.icontasks") print(w.readConfig("launchers"));
+                if(w.type==="org.kde.plasma.folder") print(w.readConfig("url"));
+            });
+        })')
+    [[ "$report" == *"top,34,false,fill,center,none"*"org.kde.plasma.appmenu"*"org.kde.plasma.digitalclock"*"org.kde.plasma.systemtray"*"org.kde.milou"* ]]
+    [[ "$report" == *"bottom,60,true,custom,center,dodgewindows"*"org.kde.plasma.kickerdash,org.kde.plasma.pager,org.kde.plasma.icontasks,org.kde.plasma.folder"* ]]
+    [[ "$report" == *"$expected"*"file://$HOME/Downloads"* ]]
+    [[ "$(qdbus-qt6 org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager.rows)" == 2 ]]
+    [[ "$(kreadconfig6 --file kdeglobals --group Icons --key Theme)" =~ ^WeaveOS-(Light|Dark)$ ]]
+}
+check_panels
 grep -q '^WallpaperPlugin=org.weaveos.solar' "$HOME/.config/kscreenlockerrc"
 grep -q '^Icon=weave-' "$sample"
 test -e "$HOME/.local/share/timewall/current/"*.png
 test -e "$HOME/.config/systemd/user/default.target.wants/weave-icons.path"
 cp "$manifest" "$HOME/check"
 python3 install.py
+check_panels
 cmp "$manifest" "$HOME/check"
 python3 "$HOME/.local/state/weaveos/rollback.py"
 sleep 3
