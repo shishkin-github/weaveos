@@ -5,6 +5,17 @@ enabled = false
 [pinch]
 enabled = false
 
+# One-finger scroll: ignore tiny movements on contact, then scroll smoothly.
+# Short momentum keeps a deliberate flick smooth without long coasting.
+[scroll]
+direction_debounce = true
+debounce_units = 80
+mode = "smooth"
+speed = 2.0
+acceleration = 0.0
+momentum = true
+momentum_decay = 0.99
+
 [[gesture]]
 kind = "swipe"
 fingers = 2
