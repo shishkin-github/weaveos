@@ -75,6 +75,16 @@ class WaylandAliasTests(unittest.TestCase):
         self.assertEqual(alias(self.entry("X-WeaveOS-WaylandAppId=io.example.App\n"),
                                "other.desktop"), "io.example.App.desktop")
 
+    def test_published_class_can_match_other_apps_but_not_shared_names(self):
+        alias = icons["wayland_alias_id"]
+        self.assertEqual(alias(self.entry("StartupWMClass=MyEditor\n"),
+                               "io.example.Editor.desktop"), "MyEditor.desktop")
+        self.assertIsNone(alias(self.entry("StartupWMClass=electron\n"), "other.desktop"))
+        self.assertIsNone(alias(self.entry("StartupWMClass=My Editor\n"), "other.desktop"))
+        self.assertEqual(alias(self.entry("StartupWMClass=LegacyApp\n"
+                                         "X-WeaveOS-WaylandAppId=io.example.New\n"),
+                               "other.desktop"), "io.example.New.desktop")
+
     def test_idempotence_cleanup_and_user_edit(self):
         sync = icons["sync_wayland_aliases"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,6 +117,7 @@ class WaylandAliasTests(unittest.TestCase):
                     with patch.object(icons["GLib"], "get_system_data_dirs",
                                       return_value=[str(system.parent)]):
                         self.assertFalse(sync({name: [b"app1", b"app2"]}))
+                        self.assertFalse(sync({name: [b"app1"], name.upper(): [b"app2"]}))
                         self.assertTrue(sync({name: [b"app1"]}))
                         (system / name).write_bytes(b"native")
                         self.assertTrue(sync({name: [b"app1"]}))

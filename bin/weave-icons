@@ -107,15 +107,24 @@ def release(path, record):
 # My Wallet's AppImage uses the legacy mytonwallet ID. An older local
 # launcher can have a different file name even though its icon is valid.
 WAYLAND_FALLBACKS = {"my-wallet.desktop": "mytonwallet"}
+SHARED_WINDOW_IDS = {"wayland", "xwayland", "electron", "chromium", "gtk", "qt", "unknown"}
 
 
 def wayland_alias_id(entry, source_id):
     group = "Desktop Entry"
-    if "X-WeaveOS-WaylandAppId" in entry.get_keys(group)[0]:
+    keys = entry.get_keys(group)[0]
+    if "X-WeaveOS-WaylandAppId" in keys:
         app_id = entry.get_string(group, "X-WeaveOS-WaylandAppId")
+    elif source_id in WAYLAND_FALLBACKS:
+        app_id = WAYLAND_FALLBACKS[source_id]
+    elif "StartupWMClass" in keys:
+        # Some apps publish the same stable ID on Wayland and X11. Use the
+        # exact declared class when it is also a valid desktop-file ID.
+        app_id = entry.get_string(group, "StartupWMClass")
     else:
-        app_id = WAYLAND_FALLBACKS.get(source_id, "")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", app_id):
+        return None
+    if (app_id.casefold() in SHARED_WINDOW_IDS
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", app_id)):
         return None
     target = app_id + ".desktop"
     return target if target.casefold() != source_id.casefold() else None
@@ -147,13 +156,22 @@ def sync_wayland_aliases(candidates, restore=False):
     state = STATE.with_name("wayland-aliases.json")
     records = json.loads(state.read_text()) if state.exists() else {}
     changed = False
-    # More than one launcher claiming an ID is ambiguous: prefer neither.
-    wanted = {name: entries[0] for name, entries in candidates.items() if len(entries) == 1}
+    # Plasma's task manager matches IDs case-insensitively. Treat case
+    # variants as equally ambiguous even if both filenames are legal on Linux.
+    grouped = {}
+    for name, entries in candidates.items():
+        grouped.setdefault(name.casefold(), []).extend((name, data) for data in entries)
+    wanted = {name: data for entries in grouped.values() if len(entries) == 1
+              for name, data in entries if data is not None}
     installed = {app.get_id().casefold() for app in Gio.AppInfo.get_all() if app.get_id()}
-    system_dirs = [Path(p) / "applications" for p in GLib.get_system_data_dirs()]
+    system = {p.name.casefold() for base in GLib.get_system_data_dirs()
+              for p in (Path(base) / "applications").glob("*.desktop")}
+    local = {}
+    for p in APPS.glob("*.desktop"):
+        local.setdefault(p.name.casefold(), set()).add(p.name)
 
-    def system_entry_exists(name):
-        return any(os.path.lexists(p / name) for p in system_dirs)
+    def has_native_entry(name):
+        return name.casefold() in system or bool(local.get(name.casefold(), set()) - {name})
 
     for name, previous in list(records.items()):
         if Path(name).name != name or not name.endswith(".desktop"):
@@ -163,7 +181,7 @@ def sync_wayland_aliases(candidates, restore=False):
         if path.is_symlink() or not path.is_file() or digest(path.read_bytes()) != previous:
             # Leave a user edit untouched, even during rollback.
             del records[name]
-        elif restore or name not in wanted or system_entry_exists(name):
+        elif restore or name not in wanted or has_native_entry(name):
             path.unlink()
             del records[name]
             changed = True
@@ -171,7 +189,7 @@ def sync_wayland_aliases(candidates, restore=False):
         for name, content in wanted.items():
             path = APPS / name
             if name not in records and (os.path.lexists(path) or name.casefold() in installed
-                                       or system_entry_exists(name)):
+                                       or has_native_entry(name)):
                 continue
             changed |= write(path, content)
             records[name] = digest(content)
@@ -219,6 +237,7 @@ Context=Applications
 
     done = set()
     aliases = {}
+    claims = {}
     for app in Gio.AppInfo.get_all():
         if not app.should_show() or not hasattr(app, "get_filename"):
             continue
@@ -236,6 +255,9 @@ Context=Applications
         entry = GLib.KeyFile.new()
         try:
             entry.load_from_bytes(GLib.Bytes.new(content), GLib.KeyFileFlags.NONE)
+            target = wayland_alias_id(entry, name)
+            if target:
+                claims.setdefault(target.casefold(), set()).add(name)
             icon = entry.get_string("Desktop Entry", "Icon")
             original = entry.get_value("Desktop Entry", "Icon")
         except GLib.Error:
@@ -286,7 +308,8 @@ Context=Applications
                 changed = True
         if changed:
             (root/"index.theme").touch()
-    changed |= sync_wayland_aliases(aliases)
+    changed |= sync_wayland_aliases({name: entries for name, entries in aliases.items()
+                                     if len(claims[name.casefold()]) == 1})
     print(f"WeaveOS: {len(done)} icons per theme, {len(records)} direct paths")
     return changed
 
