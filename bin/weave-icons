@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,85 @@ def release(path, record):
     return write(path, set_icon(content, record["key"].encode(), record["original"].encode()))
 
 
+# Wayland matches the window's app_id to a desktop entry, not to Icon=.
+# My Wallet's AppImage uses the legacy mytonwallet ID. An older local
+# launcher can have a different file name even though its icon is valid.
+WAYLAND_FALLBACKS = {"my-wallet.desktop": "mytonwallet"}
+
+
+def wayland_alias_id(entry, source_id):
+    group = "Desktop Entry"
+    if "X-WeaveOS-WaylandAppId" in entry.get_keys(group)[0]:
+        app_id = entry.get_string(group, "X-WeaveOS-WaylandAppId")
+    else:
+        app_id = WAYLAND_FALLBACKS.get(source_id, "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", app_id):
+        return None
+    target = app_id + ".desktop"
+    return target if target.casefold() != source_id.casefold() else None
+
+
+def wayland_alias_data(entry, source_id):
+    group = "Desktop Entry"
+    if "Exec" not in entry.get_keys(group)[0] or not entry.get_string(group, "Exec").strip():
+        return None
+    entry.set_boolean(group, "NoDisplay", True)
+    entry.set_boolean(group, "DBusActivatable", False)
+    entry.set_string(group, "X-WeaveOS-AliasFor", source_id)
+    if "MimeType" in entry.get_keys(group)[0]:
+        entry.remove_key(group, "MimeType")
+    data, _length = entry.to_data()
+    return data.encode()
+
+
+def register_wayland_alias(aliases, entry, source_id, icon):
+    target = wayland_alias_id(entry, source_id)
+    if target:
+        entry.set_string("Desktop Entry", "Icon", icon)
+        content = wayland_alias_data(entry, source_id)
+        if content:
+            aliases.setdefault(target, []).append(content)
+
+
+def sync_wayland_aliases(candidates, restore=False):
+    state = STATE.with_name("wayland-aliases.json")
+    records = json.loads(state.read_text()) if state.exists() else {}
+    changed = False
+    # More than one launcher claiming an ID is ambiguous: prefer neither.
+    wanted = {name: entries[0] for name, entries in candidates.items() if len(entries) == 1}
+    installed = {app.get_id().casefold() for app in Gio.AppInfo.get_all() if app.get_id()}
+    system_dirs = [Path(p) / "applications" for p in GLib.get_system_data_dirs()]
+
+    def system_entry_exists(name):
+        return any(os.path.lexists(p / name) for p in system_dirs)
+
+    for name, previous in list(records.items()):
+        if Path(name).name != name or not name.endswith(".desktop"):
+            del records[name]
+            continue
+        path = APPS / name
+        if path.is_symlink() or not path.is_file() or digest(path.read_bytes()) != previous:
+            # Leave a user edit untouched, even during rollback.
+            del records[name]
+        elif restore or name not in wanted or system_entry_exists(name):
+            path.unlink()
+            del records[name]
+            changed = True
+    if not restore:
+        for name, content in wanted.items():
+            path = APPS / name
+            if name not in records and (os.path.lexists(path) or name.casefold() in installed
+                                       or system_entry_exists(name)):
+                continue
+            changed |= write(path, content)
+            records[name] = digest(content)
+    if records:
+        write(state, json.dumps(records, sort_keys=True).encode())
+    else:
+        state.unlink(missing_ok=True)
+    return changed
+
+
 def build(restore=False):
     records = json.loads(STATE.read_text()) if STATE.exists() else {}
     changed = False
@@ -115,6 +195,7 @@ def build(restore=False):
             del records[name]
     if restore:
         STATE.unlink(missing_ok=True)
+        sync_wayland_aliases({}, restore=True)
         return True
 
     themes = {}
@@ -137,6 +218,7 @@ Context=Applications
 """.encode())
 
     done = set()
+    aliases = {}
     for app in Gio.AppInfo.get_all():
         if not app.should_show() or not hasattr(app, "get_filename"):
             continue
@@ -163,7 +245,12 @@ Context=Applications
         if rec and not absolute:
             changed |= release(local, rec)
             del records[name]
-        if not key or "/" in key or key in done:
+        if not key or "/" in key:
+            continue
+        if key in done:
+            # Several launchers may share a named icon; each still needs its own ID.
+            if not absolute:
+                register_wayland_alias(aliases, entry, name, key)
             continue
         try:
             if absolute:
@@ -179,6 +266,8 @@ Context=Applications
         for root, image in images.items():
             changed |= write(root/"apps"/(key+".png"), image)
         done.add(key)
+        # Keep absolute sources usable even outside the WeaveOS icon theme.
+        register_wayland_alias(aliases, entry, name, icon)
         if absolute:
             if source != local and local.exists() and not rec:
                 continue
@@ -197,6 +286,7 @@ Context=Applications
                 changed = True
         if changed:
             (root/"index.theme").touch()
+    changed |= sync_wayland_aliases(aliases)
     print(f"WeaveOS: {len(done)} icons per theme, {len(records)} direct paths")
     return changed
 
