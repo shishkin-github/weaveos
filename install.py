@@ -73,6 +73,41 @@ def remove(path):
         shutil.rmtree(path)
 
 
+def rtc_mode(adjtime=Path("/etc/adjtime")):
+    """Return the configured hardware-clock mode, not the desktop time zone."""
+    try:
+        with adjtime.open("rb") as stream:
+            stream.readline()
+            stream.readline()
+            mode = stream.readline().strip()
+        if mode in (b"LOCAL", b"UTC"):
+            return mode.decode("ascii")
+    except OSError:
+        pass
+    try:
+        result = subprocess.run(
+            ["timedatectl", "show", "--property=LocalRTC", "--value"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            check=True, timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {b"yes": "LOCAL", b"no": "UTC"}.get(result.stdout.strip())
+
+
+def report_rtc(*, explicit=False):
+    mode = rtc_mode()
+    if mode == "LOCAL":
+        print("WeaveOS: аппаратные часы работают по местному времени (LOCAL). "
+              "На некоторых системах после сна время может сдвинуться на разницу с UTC. "
+              "Настройки часов не изменены. Подробнее: "
+              "https://github.com/shishkin-github/weaveos/blob/main/docs/INSTALL.md#часы-после-сна",
+              file=sys.stderr)
+    elif explicit:
+        print("Аппаратные часы: UTC" if mode == "UTC" else
+              "Режим аппаратных часов определить не удалось")
+
+
 def preflight():
     if os.getuid() == 0 or "KDE" not in os.getenv("XDG_CURRENT_DESKTOP", ""):
         sys.exit("Run from your KDE session without sudo.")
@@ -153,6 +188,7 @@ def rollback():
 
 def install():
     preflight()
+    report_rtc()
     first = not MANIFEST.exists()
     assets = list(resources())
     if first:
@@ -188,6 +224,9 @@ def install():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-rtc"]:
+        report_rtc(explicit=True)
+        sys.exit(0)  # Read-only: do not create installer state or acquire its lock.
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     with (STATE/"install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -196,4 +235,4 @@ if __name__ == "__main__":
         elif len(sys.argv) == 1:
             install()
         else:
-            sys.exit("Usage: python3 install.py [--rollback]")
+            sys.exit("Usage: python3 install.py [--check-rtc | --rollback]")
